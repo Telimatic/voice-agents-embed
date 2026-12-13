@@ -1,0 +1,7 @@
+# The secret-scan settings. A change of one of these files needs an approving review from the
+# team below: the branch rule requires a code owner's review (Telimatic/ci, ADR-0004: only the
+# baseline and a .gitleaks.toml can switch a secret-scan finding off).
+/.github/CODEOWNERS @Telimatic/secret-scan-owners
+/.github/workflows/secret-scan.yml @Telimatic/secret-scan-owners
+/.gitleaks.toml @Telimatic/secret-scan-owners
+/.gitleaksignore @Telimatic/secret-scan-owners
