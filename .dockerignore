@@ -1,0 +1,16 @@
+# Never a settings file: Next.js copies .env files into its standalone output.
+.env*
+**/.env*
+.git
+.github
+.next
+.playwright-mcp
+node_modules
+coverage
+*.log
+*.md
+*.pem
+# The build makes these. An old copy from a laptop must not stand in for them.
+public/embed-popup.*
+Dockerfile
+.dockerignore
