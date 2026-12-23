@@ -1,0 +1,86 @@
+# The production image of the widget: a push to main tests the commit, builds one image, tests that image,
+# pushes it to OCIR (three regions) and ECR and signs it, all with .github/app-image. It deploys nothing.
+#
+# This repository is public, so anybody can open a pull request, also one that changes this file:
+#   - A pull request runs on a GitHub-hosted machine with a read-only token and no secret. It builds and tests
+#     the image and pushes nothing. Never change its event to pull_request_target, which has the secrets.
+#   - The login is only in the environment "publish", and that admits main only. The environment must exist
+#     before the first run on main: GitHub makes a missing environment with no rule.
+#   - AWS trusts THIS file name on main, together with that environment. A rename stops the push.
+#   - Never name a self-hosted runner here.
+name: image
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # The packages of the image come from package-lock.json (Dockerfile), so the tests run with them here.
+      # build-and-test.yaml runs the lint and the tests with the packages of pnpm-lock.yaml.
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  build:
+    name: build (pull request)
+    if: github.event_name == 'pull_request'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/app-image
+        with:
+          image: telimatic/voice-agents-embed
+          port: '3091'
+          public-values: deploy/public-values/main.env
+          test-env: deploy/made-up-settings.env
+
+  image:
+    name: image
+    # The name of the repository: a fork that runs its own main has no login, and needs no red run.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Telimatic/voice-agents-embed'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write # the AWS role and the signature
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/app-image
+        with:
+          image: telimatic/voice-agents-embed
+          port: '3091'
+          public-values: deploy/public-values/main.env
+          test-env: deploy/made-up-settings.env
+          publish: 'true'
+          ocir-username: ${{ secrets.OCIR_USERNAME }}
+          ocir-token: ${{ secrets.OCIR_TOKEN }}
+          ecr-role: ${{ secrets.ECR_PUSH_ROLE }}

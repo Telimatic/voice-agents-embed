@@ -1,0 +1,139 @@
+# Builds this app into one image, tests that image, and on main pushes it to OCIR (three regions) and ECR,
+# signs it and writes its version tag last.
+#
+# This repository is public, so it cannot call the private shared part Telimatic/ci/app-image. It runs a copy
+# of that part (the tag app-image/v1.0.0, commit 4f98be40): prepare.py, source-check.sh, node-base and
+# SHA256SUMS are the same bytes. The differences: this file has only the inputs that this app needs and checks
+# first that the login is there, no file names the account of a registry (publish.sh), the build daemon
+# comes from Docker Hub (build.sh, the same digest), and the image test asks more (test-image.sh): a health
+# check that works, the two requests that a call starts with (test-call.mjs), and no start without a setting.
+# When the shared part gets a new version, move this copy too.
+#
+# The job stays in .github/workflows/image.yml: the token of GitHub and the signature name that file and its
+# branch, and AWS checks both. It needs a runner with Docker.
+#
+# No registry login and no cloud identity exists while the app is built and tested, and the build gets no
+# secret. The last step takes the AWS session out of the environment again.
+#
+# With publish 'false' (a pull request) it builds and tests, and pushes nothing. Exit 1: a rule, the build,
+# the test or a push failed. 2: a tool that did not install.
+name: App image
+description: >-
+  Builds the app into one tested image on a pinned Node base, and on main pushes it to OCIR and ECR, signs
+  it and writes its version tag last.
+inputs:
+  image:
+    description: The image repository, the same name in OCIR and ECR.
+    required: true
+  port:
+    description: The port that the app listens on in the image test (it gets it as PORT).
+    required: true
+  public-values:
+    description: The file of the NEXT_PUBLIC_ values, one NAME=value per line. Each is in every browser.
+    required: true
+  test-env:
+    description: A file of made-up settings (NAME=value) for the image test, one for each setting that the app needs.
+    required: true
+  publish:
+    description: "'true' pushes and signs. Any other value only builds and tests."
+    required: false
+    default: 'false'
+  ocir-username:
+    description: The OCIR user of this image repository, <account>/<user> (needed to publish).
+    required: false
+    default: ''
+  ocir-token:
+    description: The auth token of that user (needed to publish).
+    required: false
+    default: ''
+  ecr-role:
+    description: The ARN of the keyless AWS role that pushes this image to ECR (needed to publish).
+    required: false
+    default: ''
+outputs:
+  digest:
+    description: The digest of the image that was built and tested.
+    value: ${{ steps.build.outputs.digest }}
+  tag:
+    description: The version tag that was published. Empty when nothing was published.
+    value: ${{ steps.publish.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - name: Check that the login is there
+      if: inputs.publish == 'true'
+      shell: bash
+      env:
+        COMPLETE: ${{ inputs.ocir-username != '' && inputs.ocir-token != '' && inputs.ecr-role != '' }}
+      run: |
+        if [ "$COMPLETE" != true ]; then
+          echo "::error title=app-image::The GitHub environment of this job does not hold the whole login. Nothing was built or pushed."
+          exit 1
+        fi
+    - name: Install the tools
+      shell: bash
+      run: |
+        bash "$GITHUB_ACTION_PATH/install.sh" "$RUNNER_TEMP/app-image/bin"
+        echo "$RUNNER_TEMP/app-image/bin" >> "$GITHUB_PATH"
+    - name: Check that the checkout is the commit of this run
+      if: inputs.publish == 'true'
+      shell: bash
+      env:
+        CONTEXT: .
+      run: bash "$GITHUB_ACTION_PATH/source-check.sh"
+    - name: Check the Dockerfile and the public values
+      shell: bash
+      env:
+        PUBLIC_VALUES: ${{ inputs.public-values }}
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/prepare.py" --context . --dockerfile Dockerfile \
+          --node-image "$(cat "$GITHUB_ACTION_PATH/node-base")" --public-values "$PUBLIC_VALUES" \
+          --out "$RUNNER_TEMP/app-image/prepared"
+    - name: Build the image
+      id: build
+      shell: bash
+      env:
+        CONTEXT: .
+        DOCKERFILE: Dockerfile
+        PLATFORMS: linux/amd64
+        REVISION: ${{ github.sha }}
+        SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      run: |
+        export NODE_IMAGE="$(cat "$GITHUB_ACTION_PATH/node-base")"
+        export PREPARED="$RUNNER_TEMP/app-image/prepared" OUT="$RUNNER_TEMP/app-image/out"
+        bash "$GITHUB_ACTION_PATH/build.sh"
+        echo "digest=$(cat "$OUT/digest")" >> "$GITHUB_OUTPUT"
+    - name: Test the image
+      shell: bash
+      env:
+        PORT: ${{ inputs.port }}
+        TEST_ENV_FILE: ${{ inputs.test-env }}
+      run: |
+        export NODE_IMAGE="$(cat "$GITHUB_ACTION_PATH/node-base")" IMAGE="$(cat "$RUNNER_TEMP/app-image/out/test-ref")"
+        bash "$GITHUB_ACTION_PATH/test-image.sh"
+    - name: Take the push role in AWS
+      if: inputs.publish == 'true'
+      id: aws
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ inputs.ecr-role }}
+        aws-region: us-east-1
+        role-duration-seconds: 1800
+        mask-aws-account-id: true
+    - name: Push and sign the image
+      if: inputs.publish == 'true'
+      id: publish
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+        OCIR_USERNAME: ${{ inputs.ocir-username }}
+        OCIR_TOKEN: ${{ inputs.ocir-token }}
+        ECR_REGISTRY: ${{ steps.aws.outputs.aws-account-id }}.dkr.ecr.us-east-1.amazonaws.com
+      run: |
+        export LAYOUT="$RUNNER_TEMP/app-image/out/layout"
+        bash "$GITHUB_ACTION_PATH/publish.sh"
+    - name: End the AWS session in this job
+      if: always() && inputs.publish == 'true'
+      shell: bash
+      run: printf '%s=\n' AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN >> "$GITHUB_ENV"

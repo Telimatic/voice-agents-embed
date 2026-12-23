@@ -123,6 +123,19 @@ Once your environment is set up and you've made any configuration changes, you c
 > [!IMPORTANT]
 > You MUST use the embed code generated on the welcome page of your LiveKit Sandbox to ensure LiveKit connection tokens are generated correctly.
 
+## Container image
+
+The `Dockerfile` makes one self-contained image: Node 22, a user that is not root, port 3091 and a health check on `/healthz`. Every pull request builds and tests it. A push to `main` publishes a signed image from this repository; that needs a login that only this repository has.
+
+The address of your server is compiled into the scripts, because the widget runs on the pages of other sites. The settings are read when the container starts, and are never in the image. The container needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `WEB_CALL_SESSION_TOKEN_SECRET` (`.env.example`). It does not start without one of them, and its log names the one that is missing. To build and run your own:
+
+```bash
+docker build -t voice-agents-embed \
+  --build-arg NODE_IMAGE="$(cat .github/app-image/node-base)" \
+  --build-arg NEXT_PUBLIC_CONN_DETAILS_ENDPOINT=https://<your host>/api/connection-details .
+docker run --env-file .env.local -p 3091:3091 voice-agents-embed
+```
+
 ## Debugging the build of embed-popup.js script
 
 You can test and debug your latest build of `embed-popup.js` locally at http://localhost:3000/test/popup.
