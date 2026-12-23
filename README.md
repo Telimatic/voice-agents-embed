@@ -127,7 +127,7 @@ Once your environment is set up and you've made any configuration changes, you c
 
 The `Dockerfile` makes one self-contained image: Node 22, a user that is not root, port 3091 and a health check on `/healthz`. Every pull request builds and tests it. A push to `main` publishes a signed image from this repository; that needs a login that only this repository has.
 
-The address of your server is compiled into the scripts, because the widget runs on the pages of other sites. The LiveKit settings are read when the container starts, and are never in the image. To build and run your own:
+The address of your server is compiled into the scripts, because the widget runs on the pages of other sites. The settings are read when the container starts, and are never in the image. The container needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `WEB_CALL_SESSION_TOKEN_SECRET` (`.env.example`). It does not start without one of them, and its log names the one that is missing. To build and run your own:
 
 ```bash
 docker build -t voice-agents-embed \

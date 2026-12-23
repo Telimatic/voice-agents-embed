@@ -6,21 +6,22 @@
 #   answers      an HTTP answer with any status on PORT, on the address of the container and not
 #                only on loopback; read-only root file system, no capability, no new privilege
 #   healthy      the health check that the image names says "healthy"
+#   call         the two requests that a call starts with get the right answers (test-call.mjs)
 #   stops        it ends by itself after SIGTERM, inside the stop time
-# It checks no page: that needs the real settings.
+#   settings     without any one of the settings it does not start, and it names that setting
 #
-# Env: IMAGE (a local ref), NODE_IMAGE, PORT, TEST_ENV_FILE (optional), WRITABLE (paths, space
-# separated, optional), STOP_SECONDS, START_SECONDS. Exit 0: the contract holds. 1: it does not.
+# Env: IMAGE (a local ref), NODE_IMAGE, PORT, TEST_ENV_FILE (NAME=value, each one a setting that the app
+# needs), WRITABLE (paths, space separated, optional), STOP_SECONDS, START_SECONDS. Exit 0: the contract
+# holds. 1: it does not.
 set -euo pipefail
-: "${IMAGE:?}" "${NODE_IMAGE:?}" "${PORT:?}"
+: "${IMAGE:?}" "${NODE_IMAGE:?}" "${PORT:?}" "${TEST_ENV_FILE:?}"
 START_SECONDS="${START_SECONDS:-120}"; STOP_SECONDS="${STOP_SECONDS:-30}"
 fail() { echo "::error title=app-image test::$1"; exit 1; }
 
 name="app-image-test-$$-${RANDOM}"
-trap 'docker rm --force --volumes "${name}" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm --force --volumes "${name}" "${name}-less" >/dev/null 2>&1 || true' EXIT
 
 flags=(--read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --env "PORT=${PORT}")
-if [ -n "${TEST_ENV_FILE:-}" ]; then flags+=(--env-file "${TEST_ENV_FILE}"); fi
 for path in ${WRITABLE:-}; do flags+=(--tmpfs "${path}"); done
 
 want="$(printf '%s' "${NODE_IMAGE}" | sed -E 's/.*\/node:([0-9.]+).*/v\1/')"
@@ -34,7 +35,7 @@ got="${said%% *}"; user="${said##* }"
 found="$(docker run "${helper[@]}" --cap-add DAC_READ_SEARCH --user 0 --entrypoint find "${IMAGE}" / -xdev \( -path /proc -o -path /sys -o -name node_modules \) -prune -o -type f -name '.env*' ! -name '*example*' -print)" || fail "no-settings: the files of the image cannot be listed"
 [ -z "${found}" ] || fail "no-settings: the image holds a settings file: ${found//$'\n'/ }"
 
-docker run --detach --name "${name}" "${flags[@]}" "${IMAGE}" >/dev/null
+docker run --detach --name "${name}" "${flags[@]}" --env-file "${TEST_ENV_FILE}" "${IMAGE}" >/dev/null
 # Asked from inside the container, first on loopback and then on its own address. A port that is open
 # on loopback and refused on the address is open on loopback only (exit 3), however slow the start is:
 # loopback answered first, so the app was up when the address refused.
@@ -62,7 +63,21 @@ while :; do
 done
 [ "${health}" = healthy ] || fail "healthy: the health check of the image says '${health}'"
 
+said="$(docker exec --interactive "${name}" node --input-type=module - < "$(dirname "$0")/test-call.mjs" 2>&1)" || fail "call: ${said}"
+
 docker stop --time "${STOP_SECONDS}" "${name}" >/dev/null
 code="$(docker inspect --format '{{.State.ExitCode}}' "${name}")"
 [ "${code}" != 137 ] || fail "stops: the app did not end on SIGTERM in ${STOP_SECONDS} s and was killed"
-echo "app-image: user id ${user}, Node ${got}, HTTP ${status} on port ${PORT}, ${health}, ended on SIGTERM (exit ${code})"
+
+settings="$(grep -oE '^[A-Z][A-Z0-9_]*' "${TEST_ENV_FILE}")" || fail "settings: ${TEST_ENV_FILE} names no setting"
+for setting in ${settings}; do
+  grep -v "^${setting}=" "${TEST_ENV_FILE}" | docker run --detach --name "${name}-less" "${flags[@]}" --env-file /dev/stdin "${IMAGE}" >/dev/null
+  code_less="$(timeout "${START_SECONDS}" docker wait "${name}-less")" || fail "settings: the image starts without ${setting}"
+  said="$(docker logs "${name}-less" 2>&1)"
+  if [ "${code_less}" = 0 ] || [[ "${said}" != *"${setting}"* ]]; then
+    fail "settings: without ${setting} the image ended with exit ${code_less} and did not name it: ${said:0:300}"
+  fi
+  docker rm --force --volumes "${name}-less" >/dev/null
+done
+
+echo "app-image: user id ${user}, Node ${got}, HTTP ${status} on port ${PORT}, ${health}, a call gets a token, ended on SIGTERM (exit ${code}), does not start without ${settings//$'\n'/, }"

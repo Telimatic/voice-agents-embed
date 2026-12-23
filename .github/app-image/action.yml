@@ -5,8 +5,9 @@
 # of that part (the tag app-image/v1.0.0, commit 4f98be40): prepare.py, source-check.sh, node-base and
 # SHA256SUMS are the same bytes. The differences: this file has only the inputs that this app needs and checks
 # first that the login is there, no file names the account of a registry (publish.sh), the build daemon
-# comes from Docker Hub (build.sh, the same digest), and the image must have a health check that works
-# (test-image.sh). When the shared part gets a new version, move this copy too.
+# comes from Docker Hub (build.sh, the same digest), and the image test asks more (test-image.sh): a health
+# check that works, the two requests that a call starts with (test-call.mjs), and no start without a setting.
+# When the shared part gets a new version, move this copy too.
 #
 # The job stays in .github/workflows/image.yml: the token of GitHub and the signature name that file and its
 # branch, and AWS checks both. It needs a runner with Docker.
@@ -29,6 +30,9 @@ inputs:
     required: true
   public-values:
     description: The file of the NEXT_PUBLIC_ values, one NAME=value per line. Each is in every browser.
+    required: true
+  test-env:
+    description: A file of made-up settings (NAME=value) for the image test, one for each setting that the app needs.
     required: true
   publish:
     description: "'true' pushes and signs. Any other value only builds and tests."
@@ -103,6 +107,7 @@ runs:
       shell: bash
       env:
         PORT: ${{ inputs.port }}
+        TEST_ENV_FILE: ${{ inputs.test-env }}
       run: |
         export NODE_IMAGE="$(cat "$GITHUB_ACTION_PATH/node-base")" IMAGE="$(cat "$RUNNER_TEMP/app-image/out/test-ref")"
         bash "$GITHUB_ACTION_PATH/test-image.sh"

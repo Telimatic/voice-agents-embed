@@ -24,6 +24,8 @@ describe('endpointProblem', () => {
     ['the path alone', '/api/connection-details'],
     ['no TLS', 'http://widget.acme-calls.io/api/connection-details'],
     ['a laptop', 'https://localhost:3091/api/connection-details'],
+    ['a laptop with a dot at the end', 'https://localhost./api/connection-details'],
+    ['a reserved ending with a dot', 'https://widget.example.com./api/connection-details'],
     ['an IP address', 'https://127.0.0.1/api/connection-details'],
     ['an IPv6 address', 'https://[::1]/api/connection-details'],
     ['a name with no domain', 'https://your-server/api/connection-details'],
@@ -35,6 +37,15 @@ describe('endpointProblem', () => {
     ['a space at the end', `${GOOD} `],
   ])('refuses %s', (_name, value) => {
     expect(endpointProblem(value)).not.toBe('');
+  });
+});
+
+// A public value with no ARG does not reach the build, and Docker only warns about it.
+describe('deploy/public-values/main.env', () => {
+  it('has an ARG in the Dockerfile for each of its names', () => {
+    const names = readFileSync('deploy/public-values/main.env', 'utf8').match(/^[A-Z]\w*(?==)/gm);
+    const args = readFileSync('Dockerfile', 'utf8').match(/(?<=^ARG )\w+$/gm);
+    expect(args).toEqual(expect.arrayContaining(names ?? ['a name']));
   });
 });
 
