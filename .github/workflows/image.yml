@@ -33,12 +33,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
+      # The lint and the format check use the packages of pnpm-lock.yaml: the prettier of package-lock.json wants another format.
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: Prettier
+        run: pnpm format:check
+
       # The packages of the image come from package-lock.json (Dockerfile), so the tests run with them here.
-      # build-and-test.yaml runs the lint and the tests with the packages of pnpm-lock.yaml.
+      # npm ci first removes the packages of pnpm.
       - run: npm ci --no-audit --no-fund
       - run: npm test
 
