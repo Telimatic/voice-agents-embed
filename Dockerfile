@@ -14,7 +14,7 @@ COPY . .
 ARG NEXT_PUBLIC_CONN_DETAILS_ENDPOINT
 # The address must be whole before the build, and be in the script of the popup and in the pages after it.
 # These are the two steps of "build" in package.json, which calls pnpm. The build checks the types. The lint is
-# in build-and-test.yaml: with the prettier of package-lock.json it wants another format.
+# in the job check of image.yml: with the prettier of package-lock.json it wants another format.
 RUN node lib/check-widget-endpoint.mjs \
  && npx --no-install next build --no-lint && npx --no-install webpack \
  && node lib/check-widget-endpoint.mjs public/embed-popup.js .next/static
