@@ -7,6 +7,7 @@ import {
   useRoomContext,
   useTrackToggle,
 } from '@livekit/components-react';
+import { requestMicrophone } from '@/lib/call';
 import { usePublishPermissions } from './use-publish-permissions';
 
 export interface ControlBarControls {
@@ -117,11 +118,18 @@ export function useAgentControlBar({
 
   const handleToggleMicrophone = React.useCallback(
     async (enabled?: boolean) => {
-      await microphoneToggle.toggle(enabled);
+      if (localParticipant.getTrackPublication(Track.Source.Microphone)) {
+        await microphoneToggle.toggle(enabled);
+      } else {
+        // There is none to turn on or off yet: the call makes it.
+        await requestMicrophone(room).catch((error) =>
+          onDeviceError?.({ source: Track.Source.Microphone, error })
+        );
+      }
       // persist audio input enabled preference
       saveAudioInputEnabled(!microphoneToggle.enabled);
     },
-    [microphoneToggle.enabled, microphoneToggle.toggle]
+    [microphoneToggle.enabled, microphoneToggle.toggle, localParticipant, room, onDeviceError]
   );
 
   const handleToggleScreenShare = React.useCallback(

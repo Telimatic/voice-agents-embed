@@ -5,8 +5,8 @@ import { Room, RoomEvent } from 'livekit-client';
 import { motion } from 'motion/react';
 import { RoomAudioRenderer, RoomContext, StartAudio } from '@livekit/components-react';
 import { PhoneIcon, XIcon } from '@phosphor-icons/react';
-import type { ConnectionDetails } from '@/app/api/connection-details/route';
 import useConnectionDetails from '@/hooks/use-connection-details';
+import { startCall } from '@/lib/call';
 import type { AppConfig, EmbedErrorDetails } from '@/lib/types';
 import { Button } from '../ui/button';
 import { SessionView } from './session-view';
@@ -29,9 +29,6 @@ function EmbedAgentClient({ appConfig }: AppProps) {
   const [currentError, setCurrentError] = useState<EmbedErrorDetails | null>(null);
 
   useEffect(() => {
-    const onDisconnected = () => {
-      setSessionStarted(false);
-    };
     const onMediaDevicesError = (error: Error) => {
       setCurrentError({
         title: 'Encountered an error with your media devices',
@@ -39,73 +36,33 @@ function EmbedAgentClient({ appConfig }: AppProps) {
       });
     };
     room.on(RoomEvent.MediaDevicesError, onMediaDevicesError);
-    room.on(RoomEvent.Disconnected, onDisconnected);
     return () => {
-      room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaDevicesError);
     };
   }, [room]);
 
-  const endSession = useCallback(() => {
-    if (room.state === 'disconnected') {
-      // The token is still on its way: there is no room to leave, so no Disconnected event comes.
-      setSessionStarted(false);
-    } else {
-      room.disconnect();
-    }
-  }, [room]);
+  const endSession = useCallback(() => setSessionStarted(false), []);
 
   useEffect(() => {
     if (!sessionStarted) {
       return;
     }
-    if (room.state !== 'disconnected') {
-      return;
-    }
-
-    let ended = false;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const showConnectError = (error: any) => {
-      console.error('Error connecting to agent:', error);
-      setCurrentError({
-        title: 'There was an error connecting to the agent',
-        description: `${error.name}: ${error.message}`,
-      });
-    };
-
-    const connect = async () => {
-      // Ask for a token at each press, as the popup and the playground do. A token is valid for
-      // 15 minutes, and a page can be open for longer than that before the visitor calls.
-      let connectionDetails: ConnectionDetails;
-      try {
-        connectionDetails = await refreshConnectionDetails();
-      } catch (error) {
-        if (!ended) {
-          showConnectError(error);
-          setSessionStarted(false);
-        }
-        return;
-      }
-      if (ended) {
-        return;
-      }
-
-      try {
-        await room.connect(connectionDetails.serverUrl, connectionDetails.participantToken);
-        await room.localParticipant.setMicrophoneEnabled(true, undefined, {
-          preConnectBuffer: appConfig.isPreConnectBufferEnabled,
+    return startCall(room, {
+      getConnectionDetails: refreshConnectionDetails,
+      onDisconnected: endSession,
+      onError: (error, step) => {
+        console.error('Error connecting to agent:', error);
+        setCurrentError({
+          title: 'There was an error connecting to the agent',
+          description: `${error.name}: ${error.message}`,
         });
-      } catch (error) {
-        showConnectError(error);
-      }
-    };
-    connect();
-
-    return () => {
-      ended = true;
-      room.disconnect();
-    };
-  }, [room, sessionStarted, refreshConnectionDetails, appConfig.isPreConnectBufferEnabled]);
+        // With no microphone the visitor is still in the room, and can ask for it again there.
+        if (step !== 'microphone') {
+          endSession();
+        }
+      },
+    });
+  }, [room, sessionStarted, refreshConnectionDetails, endSession]);
 
   return (
     <div className="bg-embed-bg relative h-16 rounded-full border px-3">

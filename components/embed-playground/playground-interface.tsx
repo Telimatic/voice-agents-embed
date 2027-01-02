@@ -36,10 +36,12 @@ import { StatusBadge } from './status-badge';
 export function PlaygroundInterface({
   agentName,
   framedCaptureGranted,
+  onEnd,
 }: {
   agentName?: string;
   /** The iframe's display-capture grant, as passed to the token route (agent-client). */
   framedCaptureGranted?: boolean;
+  onEnd?: () => void;
 }) {
   const { state } = useVoiceAssistant();
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
@@ -258,7 +260,7 @@ export function PlaygroundInterface({
             </button>
           )}
           <StatusBadge state={state} />
-          <DisconnectButton>
+          <DisconnectButton onClick={onEnd}>
             <div className="bg-destructive hover:bg-destructive-hover text-destructive-foreground border-destructive flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-all">
               <PhoneDisconnectIcon size={14} weight="bold" />
               <span>End Session</span>

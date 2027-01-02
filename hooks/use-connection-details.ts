@@ -31,65 +31,71 @@ export default function useConnectionDetails(
   //   - An Access Token to permit the participant to join the room
   //   - The URL of the server to connect to
 
-  const refreshConnectionDetails = useCallback(async () => {
-    // Use connectionDetailsEndpoint from appConfig if available (for embedded usage)
-    // Otherwise fall back to env var or relative path
-    const endpoint =
-      appConfig.connectionDetailsEndpoint ??
-      process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ??
-      '/api/connection-details';
-    const url = new URL(endpoint, window.location.origin);
-    // TLZ-742: read now, not at mount — the partner page may have refreshed it.
-    const sessionToken = appConfig.getSessionToken?.() || undefined;
+  const refreshConnectionDetails = useCallback(
+    async (signal?: AbortSignal) => {
+      // Use connectionDetailsEndpoint from appConfig if available (for embedded usage)
+      // Otherwise fall back to env var or relative path
+      const endpoint =
+        appConfig.connectionDetailsEndpoint ??
+        process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ??
+        '/api/connection-details';
+      const url = new URL(endpoint, window.location.origin);
+      // TLZ-742: read now, not at mount — the partner page may have refreshed it.
+      const sessionToken = appConfig.getSessionToken?.() || undefined;
 
-    let data: ConnectionDetails;
-    try {
-      const res = await fetch(url.toString(), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Sandbox-Id': appConfig.sandboxId ?? '',
-        },
-        body: JSON.stringify({
-          agentId: appConfig.agentId,
-          // A4: whether this browser can capture a display at all. Reported here and
-          // stamped into the token server-side, because the participant itself has no
-          // permission to write attributes — see createParticipantToken for why.
-          capable: screenshareUi && canCaptureDisplay({ framedCaptureGranted }),
-          // TLZ-561: the display panel renders wherever the screenshare UI does, capture or not.
-          displayCapable: screenshareUi,
-          room_config: appConfig.agentName
-            ? {
-                agents: [{ agent_name: appConfig.agentName }],
-              }
-            : undefined,
-          ...(sessionToken ? { sessionToken } : {}),
-        }),
-      });
-      data = await res.json();
-    } catch (error) {
-      console.error('Error fetching connection details:', error);
-      throw new Error('Error fetching connection details!');
-    }
-    // A refused request (e.g. an expired TLZ-742 session token) carries no token: fail here
-    // with the reason instead of handing the room a broken token.
-    if (!data || typeof data.participantToken !== 'string') {
-      const refusal = data as unknown as { error?: string; reason?: string } | null;
-      const reason = [refusal?.error, refusal?.reason].filter(Boolean).join(': ');
-      console.error('Connection details refused:', reason || data);
-      throw new Error(`Connection refused${reason ? ` (${reason})` : ''}`);
-    }
+      let data: ConnectionDetails;
+      try {
+        const res = await fetch(url.toString(), {
+          method: 'POST',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Sandbox-Id': appConfig.sandboxId ?? '',
+          },
+          body: JSON.stringify({
+            agentId: appConfig.agentId,
+            // A4: whether this browser can capture a display at all. Reported here and
+            // stamped into the token server-side, because the participant itself has no
+            // permission to write attributes — see createParticipantToken for why.
+            capable: screenshareUi && canCaptureDisplay({ framedCaptureGranted }),
+            // TLZ-561: the display panel renders wherever the screenshare UI does, capture or not.
+            displayCapable: screenshareUi,
+            room_config: appConfig.agentName
+              ? {
+                  agents: [{ agent_name: appConfig.agentName }],
+                }
+              : undefined,
+            ...(sessionToken ? { sessionToken } : {}),
+          }),
+        });
+        data = await res.json();
+      } catch (error) {
+        if (!signal?.aborted) {
+          console.error('Error fetching connection details:', error);
+        }
+        throw new Error('Error fetching connection details!');
+      }
+      // A refused request (e.g. an expired TLZ-742 session token) carries no token: fail here
+      // with the reason instead of handing the room a broken token.
+      if (!data || typeof data.participantToken !== 'string') {
+        const refusal = data as unknown as { error?: string; reason?: string } | null;
+        const reason = [refusal?.error, refusal?.reason].filter(Boolean).join(': ');
+        console.error('Connection details refused:', reason || data);
+        throw new Error(`Connection refused${reason ? ` (${reason})` : ''}`);
+      }
 
-    return data;
-  }, [
-    appConfig.agentId,
-    appConfig.agentName,
-    appConfig.getSessionToken,
-    appConfig.sandboxId,
-    appConfig.connectionDetailsEndpoint,
-    screenshareUi,
-    framedCaptureGranted,
-  ]);
+      return data;
+    },
+    [
+      appConfig.agentId,
+      appConfig.agentName,
+      appConfig.getSessionToken,
+      appConfig.sandboxId,
+      appConfig.connectionDetailsEndpoint,
+      screenshareUi,
+      framedCaptureGranted,
+    ]
+  );
 
   return { refreshConnectionDetails };
 }
