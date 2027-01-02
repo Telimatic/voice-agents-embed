@@ -1,0 +1,37 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The house Renovate config, the same settings as telzino-www #46 and agent-proxy #385.",
+    "Automerge is off: a person merges each PR. Renovate replaces Dependabot version updates here;",
+    "Dependabot alerts stay on."
+  ],
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
+  "timezone": "UTC",
+  "schedule": ["* 0-8 * * 0"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "minimumReleaseAge": "14 days",
+  "rebaseWhen": "conflicted",
+  "dependencyDashboard": { "enabled": true },
+  "labels": ["dependencies"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "vulnerabilityAlerts": {
+    "description": "A security fix does not wait for Sunday. Still no automerge.",
+    "enabled": true,
+    "schedule": ["at any time"],
+    "labels": ["dependencies", "security"]
+  },
+  "packageRules": [
+    {
+      "description": [
+        "All third-party GitHub Actions in one PR. Only `uses:` lines (depType action): the",
+        "github-actions manager also reads versions given to an action, such as setup-node's",
+        "node-version, and those must move with the repo's other pins, not with the actions."
+      ],
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "groupName": "github actions"
+    }
+  ]
+}
