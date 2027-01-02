@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useLocalParticipant } from '@livekit/components-react';
+import { Track } from 'livekit-client';
+import { useLocalParticipant, useRoomContext } from '@livekit/components-react';
 import { MicrophoneIcon, MicrophoneSlashIcon } from '@phosphor-icons/react';
+import { requestMicrophone } from '@/lib/call';
 import { cn } from '@/lib/utils';
 
 export function MicToggle() {
+  const room = useRoomContext();
   const { localParticipant } = useLocalParticipant();
   const [isMuted, setIsMuted] = useState(false);
 
@@ -18,12 +21,16 @@ export function MicToggle() {
     if (!localParticipant) return;
     const newState = !localParticipant.isMicrophoneEnabled;
     try {
+      if (!localParticipant.getTrackPublication(Track.Source.Microphone)) {
+        await requestMicrophone(room);
+        return;
+      }
       await localParticipant.setMicrophoneEnabled(newState);
       setIsMuted(!newState);
     } catch (e) {
       console.error('Failed to toggle mic:', e);
     }
-  }, [localParticipant]);
+  }, [localParticipant, room]);
 
   return (
     <button

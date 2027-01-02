@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Room, RoomEvent } from 'livekit-client';
 import { motion } from 'motion/react';
 import { RoomAudioRenderer, RoomContext, StartAudio } from '@livekit/components-react';
@@ -8,6 +8,7 @@ import { ErrorMessage } from '@/components/embed-popup/error-message';
 import { PopupView } from '@/components/embed-popup/popup-view';
 import { Trigger } from '@/components/embed-popup/trigger';
 import useConnectionDetails from '@/hooks/use-connection-details';
+import { startCall } from '@/lib/call';
 import { type AppConfig, EmbedErrorDetails } from '@/lib/types';
 
 const PopupViewMotion = motion.create(PopupView);
@@ -17,39 +18,28 @@ export type EmbedFixedAgentClientProps = {
 };
 
 function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
-  const isAnimating = useRef(false);
   const room = useMemo(() => new Room(), []);
   const [popupOpen, setPopupOpen] = useState(false);
+  // No answer for the token in time: the popup shows an error, and the call does not go on behind it.
+  const [gaveUp, setGaveUp] = useState(false);
   const [error, setError] = useState<EmbedErrorDetails | null>(null);
   const { refreshConnectionDetails } = useConnectionDetails(appConfig);
 
   const handleTogglePopup = () => {
-    if (isAnimating.current) {
-      // prevent re-opening before room has disconnected
-      return;
-    }
-
     setError(null);
+    setGaveUp(false);
     setPopupOpen((open) => !open);
   };
 
-  const handlePanelAnimationStart = () => {
-    isAnimating.current = true;
-  };
-
-  const handlePanelAnimationComplete = () => {
-    isAnimating.current = false;
-    if (!popupOpen && room.state !== 'disconnected') {
-      room.disconnect();
-    }
-  };
+  const handleEmbedError = useCallback(
+    (details: EmbedErrorDetails) => {
+      setError(details);
+      setGaveUp(room.state === 'disconnected');
+    },
+    [room]
+  );
 
   useEffect(() => {
-    const onDisconnected = () => {
-      setPopupOpen(false);
-      // Background refresh: the next Call fetches again and shows any refusal.
-      refreshConnectionDetails().catch(() => {});
-    };
     const onMediaDevicesError = (error: Error) => {
       setError({
         title: 'Encountered an error with your media devices',
@@ -57,43 +47,27 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
       });
     };
     room.on(RoomEvent.MediaDevicesError, onMediaDevicesError);
-    room.on(RoomEvent.Disconnected, onDisconnected);
     return () => {
-      room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaDevicesError);
     };
-  }, [room, refreshConnectionDetails]);
+  }, [room]);
 
   useEffect(() => {
-    if (!popupOpen) {
+    if (!popupOpen || gaveUp) {
       return;
     }
-    if (room.state !== 'disconnected') {
-      return;
-    }
-
-    const connect = async () => {
-      Promise.all([
-        room.localParticipant.setMicrophoneEnabled(true, undefined, {
-          preConnectBuffer: appConfig.isPreConnectBufferEnabled,
-        }),
-        // Always fetch fresh connection details to ensure a new room is created
-        refreshConnectionDetails().then((connectionDetails) =>
-          room.connect(connectionDetails.serverUrl, connectionDetails.participantToken)
-        ),
-      ]).catch((error) => {
-        if (error instanceof Error) {
-          console.error('Error connecting to agent:', error);
-          setError({
-            title: 'There was an error connecting to the agent',
-            description: `${error.name}: ${error.message}`,
-          });
-        }
-      });
-    };
-
-    connect();
-  }, [room, popupOpen, refreshConnectionDetails, appConfig.isPreConnectBufferEnabled]);
+    return startCall(room, {
+      getConnectionDetails: refreshConnectionDetails,
+      onDisconnected: () => setPopupOpen(false),
+      onError: (error) => {
+        console.error('Error connecting to agent:', error);
+        setError({
+          title: 'There was an error connecting to the agent',
+          description: `${error.name}: ${error.message}`,
+        });
+      },
+    });
+  }, [room, popupOpen, gaveUp, refreshConnectionDetails]);
 
   return (
     <RoomContext.Provider value={room}>
@@ -117,8 +91,6 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
           bounce: 0,
           duration: popupOpen ? 1 : 0.2,
         }}
-        onAnimationStart={handlePanelAnimationStart}
-        onAnimationComplete={handlePanelAnimationComplete}
         className="fixed right-4 bottom-20 left-4 z-50 md:left-auto"
       >
         <div className="bg-embed-bg border-separator1 dark:border-separator2 ml-auto h-[480px] w-full rounded-[28px] border border-solid drop-shadow-md md:w-[360px]">
@@ -135,7 +107,7 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
                 }}
                 disabled={!popupOpen}
                 sessionStarted={popupOpen}
-                onEmbedError={setError}
+                onEmbedError={handleEmbedError}
                 className="absolute inset-0"
               />
             )}

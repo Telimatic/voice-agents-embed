@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Room, RoomEvent } from 'livekit-client';
 import { RoomAudioRenderer, RoomContext, StartAudio } from '@livekit/components-react';
 import { PhoneIcon } from '@phosphor-icons/react';
 import useConnectionDetails from '@/hooks/use-connection-details';
+import { startCall } from '@/lib/call';
 import type { AppConfig, EmbedErrorDetails } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { PlaygroundInterface } from './playground-interface';
@@ -23,7 +24,6 @@ export default function PlaygroundAgentClient({
   const room = useMemo(() => new Room(), []);
   const [sessionStarted, setSessionStarted] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
-  const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<EmbedErrorDetails | null>(null);
   // TLZ-561: the playground is embedded in the customer's iframe. Embed code that grants
   // display-capture also adds screenshare=1 to the URL; old snippets (microphone only) do
@@ -37,71 +37,47 @@ export default function PlaygroundAgentClient({
   const { refreshConnectionDetails } = useConnectionDetails(appConfig, { framedCaptureGranted });
 
   useEffect(() => {
-    const onConnected = async () => {
-      setIsConnected(true);
-      setIsConnecting(false);
-      // Enable microphone after room is fully connected
-      try {
-        await room.localParticipant.setMicrophoneEnabled(true);
-      } catch (err) {
-        console.error('Error enabling microphone:', err);
-      }
-    };
-    const onDisconnected = () => {
-      setIsConnected(false);
-      setIsConnecting(false);
-      setSessionStarted(false);
-    };
     const onMediaDevicesError = (error: Error) => {
       setError({
         title: 'Encountered an error with your media devices',
         description: `${error.name}: ${error.message}`,
       });
     };
-
-    room.on(RoomEvent.Connected, onConnected);
-    room.on(RoomEvent.Disconnected, onDisconnected);
     room.on(RoomEvent.MediaDevicesError, onMediaDevicesError);
-
     return () => {
-      room.off(RoomEvent.Connected, onConnected);
-      room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaDevicesError);
     };
   }, [room]);
+
+  const endSession = useCallback(() => setSessionStarted(false), []);
 
   // Connect only when session is started
   useEffect(() => {
     if (!sessionStarted) {
       return;
     }
-    if (room.state !== 'disconnected' || isConnecting) {
-      return;
-    }
-
-    const connect = async () => {
-      setIsConnecting(true);
-      setError(null);
-
-      try {
-        const connectionDetails = await refreshConnectionDetails();
-        await room.connect(connectionDetails.serverUrl, connectionDetails.participantToken);
-        // Don't auto-enable mic - let user enable via toggle button
-      } catch (err) {
-        console.error('Error connecting to agent:', err);
-        setIsConnecting(false);
-        setSessionStarted(false);
-        if (err instanceof Error) {
-          setError({
-            title: 'There was an error connecting to the agent',
-            description: `${err.name}: ${err.message}`,
-          });
+    const endCall = startCall(room, {
+      getConnectionDetails: refreshConnectionDetails,
+      onConnected: () => setIsConnected(true),
+      onDisconnected: endSession,
+      onError: (err, step) => {
+        if (step === 'microphone') {
+          console.error('Error enabling microphone:', err);
+          return;
         }
-      }
+        console.error('Error connecting to agent:', err);
+        setError({
+          title: 'There was an error connecting to the agent',
+          description: `${err.name}: ${err.message}`,
+        });
+        endSession();
+      },
+    });
+    return () => {
+      endCall();
+      setIsConnected(false);
     };
-
-    connect();
-  }, [room, sessionStarted, refreshConnectionDetails, isConnecting]);
+  }, [room, sessionStarted, refreshConnectionDetails, endSession]);
 
   // Welcome screen - before session starts
   if (!sessionStarted && !error) {
@@ -145,7 +121,7 @@ export default function PlaygroundAgentClient({
           <button
             onClick={() => {
               setError(null);
-              room.disconnect();
+              endSession();
             }}
             className="bg-primary text-primary-foreground hover:bg-primary-hover mt-4 rounded-full px-4 py-2 text-sm font-medium transition-colors"
           >
@@ -156,7 +132,7 @@ export default function PlaygroundAgentClient({
     );
   }
 
-  if (!isConnected && isConnecting) {
+  if (!isConnected) {
     return (
       <div
         className={cn(
@@ -177,7 +153,11 @@ export default function PlaygroundAgentClient({
       <RoomAudioRenderer />
       <StartAudio label="Start Audio" />
       <div className={cn('h-full w-full', className)}>
-        <PlaygroundInterface agentName={agentName} framedCaptureGranted={framedCaptureGranted} />
+        <PlaygroundInterface
+          agentName={agentName}
+          framedCaptureGranted={framedCaptureGranted}
+          onEnd={endSession}
+        />
       </div>
     </RoomContext.Provider>
   );

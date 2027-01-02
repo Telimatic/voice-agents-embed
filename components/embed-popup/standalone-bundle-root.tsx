@@ -49,6 +49,16 @@ if (agentIdAttribute) {
       appConfig.connectionDetailsEndpoint = `${scriptOrigin}/api/connection-details`;
       const root = ReactDOM.createRoot(reactRoot);
       root.render(<EmbedFixedAgentClient appConfig={appConfig} />);
+
+      // When the page removes the widget, its call ends too.
+      const removal = new MutationObserver(() => {
+        if (!wrapper.isConnected) {
+          removal.disconnect();
+          root.unmount();
+        }
+      });
+      removal.observe(document.documentElement, { childList: true });
+      removal.observe(document.body, { childList: true });
     })
     .catch((err) => {
       console.error('Voice Agent embed error - Error loading app config:', err);

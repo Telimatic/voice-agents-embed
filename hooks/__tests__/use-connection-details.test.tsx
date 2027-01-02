@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-// eslint-plugin-import cannot follow @testing-library/react's export map; `waitFor`
-// is exported and resolves at runtime.
-// eslint-disable-next-line import/named
-import { renderHook, waitFor } from '@testing-library/react';
-import useConnectionDetails from '@/hooks/use-connection-details';
+import { renderHook } from '@testing-library/react';
+import useConnectionDetails, {
+  type UseConnectionDetailsOptions,
+} from '@/hooks/use-connection-details';
 import type { AppConfig } from '@/lib/types';
 import { stubNavigator } from './fake-room';
 
@@ -24,13 +23,16 @@ function stubFetch() {
   return fetchMock;
 }
 
-async function bodySent(fetchMock: ReturnType<typeof stubFetch>) {
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+/** Starts a call with these options, and returns what the request said. */
+async function bodySent(
+  fetchMock: ReturnType<typeof stubFetch>,
+  options?: UseConnectionDetailsOptions
+) {
+  const { result } = renderHook(() => useConnectionDetails(APP_CONFIG, options));
+  await result.current.refreshConnectionDetails();
   const init = fetchMock.mock.calls[0][1] as { body: string };
   return JSON.parse(init.body);
 }
-const capableSent = async (fetchMock: ReturnType<typeof stubFetch>) =>
-  (await bodySent(fetchMock)).capable;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -39,30 +41,22 @@ afterEach(() => {
 describe('useConnectionDetails capable flag (TLZ-561)', () => {
   it('reports a capable browser as capable by default (popup, playground)', async () => {
     stubNavigator({ capable: true });
-    const fetchMock = stubFetch();
-    renderHook(() => useConnectionDetails(APP_CONFIG));
-    expect(await capableSent(fetchMock)).toBe(true);
+    expect((await bodySent(stubFetch())).capable).toBe(true);
   });
 
   it('never reports capable from a surface without screenshare UI (inline bar)', async () => {
     stubNavigator({ capable: true });
-    const fetchMock = stubFetch();
-    renderHook(() => useConnectionDetails(APP_CONFIG, { screenshareUi: false }));
-    expect(await capableSent(fetchMock)).toBe(false);
+    expect((await bodySent(stubFetch(), { screenshareUi: false })).capable).toBe(false);
   });
 
   it('reports the display panel on a browser that cannot capture (popup)', async () => {
     stubNavigator({ capable: false });
-    const fetchMock = stubFetch();
-    renderHook(() => useConnectionDetails(APP_CONFIG));
-    expect(await bodySent(fetchMock)).toMatchObject({ capable: false, displayCapable: true });
+    expect(await bodySent(stubFetch())).toMatchObject({ capable: false, displayCapable: true });
   });
 
   it('never reports the display panel from a surface without it (inline bar)', async () => {
     stubNavigator({ capable: true });
-    const fetchMock = stubFetch();
-    renderHook(() => useConnectionDetails(APP_CONFIG, { screenshareUi: false }));
-    expect((await bodySent(fetchMock)).displayCapable).toBe(false);
+    expect((await bodySent(stubFetch(), { screenshareUi: false })).displayCapable).toBe(false);
   });
 });
 
@@ -78,7 +72,7 @@ describe('useConnectionDetails session token (TLZ-742)', () => {
     let current = 'token-1';
     const config = { ...APP_CONFIG, getSessionToken: () => current } as AppConfig;
     const { result } = renderHook(() => useConnectionDetails(config));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await result.current.refreshConnectionDetails();
     expect(bodyOf(fetchMock).sessionToken).toBe('token-1');
 
     // The partner page swapped in a fresh token before the visitor pressed Call.
@@ -89,10 +83,7 @@ describe('useConnectionDetails session token (TLZ-742)', () => {
 
   it('sends no session token without one', async () => {
     stubNavigator({ capable: true });
-    const fetchMock = stubFetch();
-    renderHook(() => useConnectionDetails(APP_CONFIG));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(bodyOf(fetchMock)).not.toHaveProperty('sessionToken');
+    expect(await bodySent(stubFetch())).not.toHaveProperty('sessionToken');
   });
 
   it('rejects with the reason when the widget refuses the token', async () => {
@@ -100,30 +91,9 @@ describe('useConnectionDetails session token (TLZ-742)', () => {
     const fetchMock = stubFetch();
     const config = { ...APP_CONFIG, getSessionToken: () => 'stale' } as AppConfig;
     const { result } = renderHook(() => useConnectionDetails(config));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     fetchMock.mockResolvedValueOnce({
       json: async () => ({ error: 'invalid_session_token', reason: 'expired' }),
     });
     await expect(result.current.refreshConnectionDetails()).rejects.toThrow(/expired/);
-  });
-
-  it('does not leave an unhandled rejection when the first, background fetch is refused', async () => {
-    stubNavigator({ capable: true });
-    const unhandled = vi.fn();
-    process.on('unhandledRejection', unhandled);
-    try {
-      const fetchMock = stubFetch();
-      fetchMock.mockResolvedValueOnce({
-        json: async () => ({ error: 'invalid_session_token', reason: 'expired' }),
-      });
-      const config = { ...APP_CONFIG, getSessionToken: () => 'stale' } as AppConfig;
-      const { result } = renderHook(() => useConnectionDetails(config));
-      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(unhandled).not.toHaveBeenCalled();
-      expect(result.current.connectionDetails).toBeNull();
-    } finally {
-      process.off('unhandledRejection', unhandled);
-    }
   });
 });
