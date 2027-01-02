@@ -103,6 +103,8 @@ export default function Welcome() {
 
   const handleTabChange = (tab: TabType) => {
     router.push(`${pathname}?tab=${tab}`);
+    // Next.js 16 does not scroll when only ?tab= changes. Before, a new tab started at the top.
+    window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
   return (

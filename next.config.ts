@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // next/image is unused; disabling the optimizer removes /_next/image (sharp) from the attack surface
   images: { unoptimized: true },
+  // Logical CSS properties stay as Tailwind writes them. For the old browsers of .browserslistrc, Turbopack would
+  // turn them into rules with :lang(), and those win over classes that they lost to before.
+  experimental: { lightningCssFeatures: { exclude: ['logical-properties'] } },
 };
 
 export default nextConfig;
