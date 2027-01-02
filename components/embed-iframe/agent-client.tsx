@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Room, RoomEvent } from 'livekit-client';
 import { motion } from 'motion/react';
 import { RoomAudioRenderer, RoomContext, StartAudio } from '@livekit/components-react';
 import { PhoneIcon, XIcon } from '@phosphor-icons/react';
+import type { ConnectionDetails } from '@/app/api/connection-details/route';
 import useConnectionDetails from '@/hooks/use-connection-details';
 import type { AppConfig, EmbedErrorDetails } from '@/lib/types';
 import { Button } from '../ui/button';
@@ -23,16 +24,13 @@ function EmbedAgentClient({ appConfig }: AppProps) {
   const [sessionStarted, setSessionStarted] = useState(false);
   // TLZ-561: the inline bar has no screenshare UI (and the customer's iframe usually does
   // not grant display-capture), so it never reports this browser as able to share.
-  const { connectionDetails, refreshConnectionDetails } = useConnectionDetails(appConfig, {
-    screenshareUi: false,
-  });
+  const { refreshConnectionDetails } = useConnectionDetails(appConfig, { screenshareUi: false });
 
   const [currentError, setCurrentError] = useState<EmbedErrorDetails | null>(null);
 
   useEffect(() => {
     const onDisconnected = () => {
       setSessionStarted(false);
-      refreshConnectionDetails();
     };
     const onMediaDevicesError = (error: Error) => {
       setCurrentError({
@@ -46,7 +44,16 @@ function EmbedAgentClient({ appConfig }: AppProps) {
       room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaDevicesError);
     };
-  }, [room, refreshConnectionDetails]);
+  }, [room]);
+
+  const endSession = useCallback(() => {
+    if (room.state === 'disconnected') {
+      // The token is still on its way: there is no room to leave, so no Disconnected event comes.
+      setSessionStarted(false);
+    } else {
+      room.disconnect();
+    }
+  }, [room]);
 
   useEffect(() => {
     if (!sessionStarted) {
@@ -55,31 +62,50 @@ function EmbedAgentClient({ appConfig }: AppProps) {
     if (room.state !== 'disconnected') {
       return;
     }
-    if (!connectionDetails) {
-      return;
-    }
+
+    let ended = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const showConnectError = (error: any) => {
+      console.error('Error connecting to agent:', error);
+      setCurrentError({
+        title: 'There was an error connecting to the agent',
+        description: `${error.name}: ${error.message}`,
+      });
+    };
 
     const connect = async () => {
+      // Ask for a token at each press, as the popup and the playground do. A token is valid for
+      // 15 minutes, and a page can be open for longer than that before the visitor calls.
+      let connectionDetails: ConnectionDetails;
+      try {
+        connectionDetails = await refreshConnectionDetails();
+      } catch (error) {
+        if (!ended) {
+          showConnectError(error);
+          setSessionStarted(false);
+        }
+        return;
+      }
+      if (ended) {
+        return;
+      }
+
       try {
         await room.connect(connectionDetails.serverUrl, connectionDetails.participantToken);
         await room.localParticipant.setMicrophoneEnabled(true, undefined, {
           preConnectBuffer: appConfig.isPreConnectBufferEnabled,
         });
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } catch (error: any) {
-        console.error('Error connecting to agent:', error);
-        setCurrentError({
-          title: 'There was an error connecting to the agent',
-          description: `${error.name}: ${error.message}`,
-        });
+      } catch (error) {
+        showConnectError(error);
       }
     };
     connect();
 
     return () => {
+      ended = true;
       room.disconnect();
     };
-  }, [room, sessionStarted, connectionDetails, appConfig.isPreConnectBufferEnabled]);
+  }, [room, sessionStarted, refreshConnectionDetails, appConfig.isPreConnectBufferEnabled]);
 
   return (
     <div className="bg-embed-bg relative h-16 rounded-full border px-3">
@@ -135,6 +161,7 @@ function EmbedAgentClient({ appConfig }: AppProps) {
           disabled={!sessionStarted}
           sessionStarted={sessionStarted}
           onDisplayError={setCurrentError}
+          onLeave={endSession}
           initial={{ opacity: 0 }}
           animate={{
             opacity: sessionStarted && currentError === null ? 1 : 0,

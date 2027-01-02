@@ -3,12 +3,7 @@
 import React, { useEffect } from 'react';
 import { Track } from 'livekit-client';
 import { motion } from 'motion/react';
-import {
-  type AgentState,
-  BarVisualizer,
-  useRoomContext,
-  useVoiceAssistant,
-} from '@livekit/components-react';
+import { type AgentState, BarVisualizer, useVoiceAssistant } from '@livekit/components-react';
 import { PhoneDisconnectIcon } from '@phosphor-icons/react/dist/ssr';
 import { DeviceSelect } from '@/components/livekit/device-select';
 import { TrackToggle } from '@/components/livekit/track-toggle';
@@ -28,6 +23,7 @@ type SessionViewProps = {
   disabled: boolean;
   sessionStarted: boolean;
   onDisplayError: (newError: EmbedErrorDetails) => void;
+  onLeave: () => void;
 };
 
 export const SessionView = ({
@@ -35,9 +31,9 @@ export const SessionView = ({
   disabled,
   sessionStarted,
   onDisplayError,
+  onLeave,
   ref,
 }: React.ComponentProps<'div'> & SessionViewProps) => {
-  const room = useRoomContext();
   const { state: agentState, audioTrack: agentAudioTrack } = useVoiceAssistant();
   const {
     micTrackRef,
@@ -45,15 +41,10 @@ export const SessionView = ({
     visibleControls,
     microphoneToggle,
     handleAudioDeviceChange,
-    handleDisconnect,
   } = useAgentControlBar({
     controls: { microphone: true },
     saveUserChoices: true,
   });
-
-  const onLeave = () => {
-    handleDisconnect();
-  };
 
   useDebugMode();
 
@@ -67,20 +58,22 @@ export const SessionView = ({
     const timeout = setTimeout(() => {
       if (!isAgentAvailable(agentState)) {
         const reason =
-          agentState === 'connecting'
-            ? 'Agent did not join the room. '
-            : 'Agent connected but did not complete initializing. ';
+          agentState === 'disconnected'
+            ? 'Could not reach the service. '
+            : agentState === 'connecting'
+              ? 'Agent did not join the room. '
+              : 'Agent connected but did not complete initializing. ';
 
         onDisplayError({
           title: 'Session ended',
           description: <p className="w-full">{reason}</p>,
         });
-        room.disconnect();
+        onLeave();
       }
     }, 20_000);
 
     return () => clearTimeout(timeout);
-  }, [agentState, sessionStarted, room, onDisplayError]);
+  }, [agentState, sessionStarted, onDisplayError, onLeave]);
 
   return (
     <div ref={ref} inert={disabled}>
