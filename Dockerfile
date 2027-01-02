@@ -16,7 +16,7 @@ ARG NEXT_PUBLIC_CONN_DETAILS_ENDPOINT
 # These are the two steps of "build" in package.json, which calls pnpm. The build checks the types. The lint is
 # in the job check of image.yml: with the prettier of package-lock.json it wants another format.
 RUN node lib/check-widget-endpoint.mjs \
- && npx --no-install next build --no-lint && npx --no-install webpack \
+ && npx --no-install next build && npx --no-install webpack \
  && node lib/check-widget-endpoint.mjs public/embed-popup.js .next/static
 
 FROM ${NODE_IMAGE}

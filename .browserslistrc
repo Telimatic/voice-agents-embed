@@ -1,0 +1,8 @@
+# The browsers that Next.js builds the pages for. /embed and /playground run in an iframe on the sites of
+# customers, so the browser is the one of their visitor. Next.js 16 builds for Chrome 111 and Safari 16.4
+# when this file is not there; these are the defaults of Next.js 15, the version before.
+chrome 64
+edge 79
+firefox 67
+opera 51
+safari 12
