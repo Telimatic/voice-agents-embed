@@ -58,9 +58,11 @@ export const SessionView = ({
     const timeout = setTimeout(() => {
       if (!isAgentAvailable(agentState)) {
         const reason =
-          agentState === 'connecting'
-            ? 'Agent did not join the room. '
-            : 'Agent connected but did not complete initializing. ';
+          agentState === 'disconnected'
+            ? 'Could not reach the service. '
+            : agentState === 'connecting'
+              ? 'Agent did not join the room. '
+              : 'Agent connected but did not complete initializing. ';
 
         onDisplayError({
           title: 'Session ended',
