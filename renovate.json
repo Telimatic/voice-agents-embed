@@ -5,35 +5,22 @@
     "Automerge is off: a person merges each PR. Renovate replaces Dependabot version updates here;",
     "Dependabot alerts stay on."
   ],
-  "extends": [
-    "config:recommended",
-    ":semanticCommits",
-    "helpers:pinGitHubActionDigests"
-  ],
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
   "timezone": "UTC",
-  "schedule": [
-    "* 0-8 * * 0"
-  ],
+  "schedule": ["* 0-8 * * 0"],
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "minimumReleaseAge": "14 days",
   "rebaseWhen": "conflicted",
   "dependencyDashboard": { "enabled": true },
-  "labels": [
-    "dependencies"
-  ],
+  "labels": ["dependencies"],
   "automerge": false,
   "platformAutomerge": false,
   "vulnerabilityAlerts": {
     "description": "A security fix does not wait for Sunday. Still no automerge.",
     "enabled": true,
-    "schedule": [
-      "at any time"
-    ],
-    "labels": [
-      "dependencies",
-      "security"
-    ]
+    "schedule": ["at any time"],
+    "labels": ["dependencies", "security"]
   },
   "packageRules": [
     {
@@ -42,12 +29,8 @@
         "github-actions manager also reads versions given to an action, such as setup-node's",
         "node-version, and those must move with the repo's other pins, not with the actions."
       ],
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchDepTypes": [
-        "action"
-      ],
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
       "groupName": "github actions"
     }
   ]
