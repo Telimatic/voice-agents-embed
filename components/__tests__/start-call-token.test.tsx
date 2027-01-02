@@ -70,7 +70,7 @@ function held(answer: Answer) {
 /** What the visitor's microphone was asked to do. */
 const microphone = () => vi.mocked(LocalParticipant.prototype.setMicrophoneEnabled);
 
-/** The token route: one answer for each request. The first request is the one of page open. */
+/** The token route: one answer for each request. */
 function stubTokenRoute(...answers: Answer[]) {
   const route = vi.fn<Answer>(async () => {
     throw new Error('the test planned no answer for this request');
@@ -80,7 +80,6 @@ function stubTokenRoute(...answers: Answer[]) {
   return route;
 }
 
-/** Renders the surface and lets the request of page open end. */
 async function openPage(Surface: ComponentType<{ appConfig: AppConfig }>) {
   await act(async () => {
     render(<Surface appConfig={APP_CONFIG_DEFAULTS} />);
@@ -90,13 +89,24 @@ async function openPage(Surface: ComponentType<{ appConfig: AppConfig }>) {
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const isUsable = (element: HTMLElement) => element.closest('[inert]') === null;
 
-/** Presses the button until the surface takes the press: the popup takes none while it opens. */
-async function startCall(name: string) {
+/** Presses the button until the surface takes it: the popup takes no press while it opens or closes. */
+async function pressUntilTaken(name: string) {
   await waitFor(() => {
     fireEvent.click(button(name));
     const stillThere = screen.queryByRole('button', { name });
     expect(stillThere !== null && isUsable(stillThere)).toBe(false);
   }, HANG_GUARD);
+}
+
+/** From now on `connect` waits until the test lets the visitor into the room. */
+function holdTheRoom() {
+  let enter = () => {};
+  connect.mockReturnValue(
+    new Promise<void>((resolve) => {
+      enter = resolve;
+    })
+  );
+  return { enter: () => enter() };
 }
 
 /** A press that a visitor can do too: an inert button takes none. */
@@ -121,63 +131,111 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const CONNECT_ERROR = 'There was an error connecting to the agent';
+
 describe.each([
   { surface: 'bar', Surface: BarAgentClient, start: 'Chat with Agent' },
   { surface: 'popup', Surface: PopupAgentClient, start: 'Start call' },
   { surface: 'playground', Surface: PlaygroundAgentClient, start: 'Start Call' },
 ])('the token of a call: $surface', ({ Surface, start }) => {
-  it('is the one of the press, not the one of when the page opened', async () => {
-    stubTokenRoute(token('page-open'), token('press'));
+  it('is asked for at the press, and not when the page opens', async () => {
+    const route = stubTokenRoute(token('press'));
     await openPage(Surface);
+    expect(route).not.toHaveBeenCalled();
 
-    await startCall(start);
-
-    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
-    expect(connect.mock.calls).toEqual([[SERVER_URL, 'press']]);
-  });
-
-  it('is asked for at the press when the request of page open failed', async () => {
-    stubTokenRoute(offline, token('press'));
-    await openPage(Surface);
-
-    await startCall(start);
+    await pressUntilTaken(start);
 
     await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
     expect(connect.mock.calls).toEqual([[SERVER_URL, 'press']]);
   });
 });
 
+describe.each([
+  { surface: 'bar', Surface: BarAgentClient, start: 'Chat with Agent' },
+  { surface: 'popup', Surface: PopupAgentClient, start: 'Start call' },
+])('the microphone of a call: $surface', ({ Surface, start }) => {
+  it('goes on when the visitor is in the room, and not before', async () => {
+    const late = held(token('press'));
+    const room = holdTheRoom();
+    stubTokenRoute(late.answer);
+    await openPage(Surface);
+
+    await pressUntilTaken(start);
+    expect(microphone()).not.toHaveBeenCalled();
+    await act(async () => late.release());
+    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
+    expect(microphone()).not.toHaveBeenCalled();
+    await act(async () => room.enter());
+
+    await waitFor(() => expect(microphone()).toHaveBeenCalled(), HANG_GUARD);
+    expect(microphone().mock.calls[0][0]).toBe(true);
+  });
+});
+
+describe('the popup, closed before the call started', () => {
+  const open = () => pressUntilTaken('Start call');
+  const close = () => pressUntilTaken('End call');
+
+  it('does not use the token that comes after that', async () => {
+    const late = held(token('late'));
+    stubTokenRoute(late.answer, token('next call'));
+    await openPage(PopupAgentClient);
+
+    await open();
+    await close();
+    await act(async () => late.release());
+    expect(microphone()).not.toHaveBeenCalled();
+
+    await open();
+    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
+    expect(connect.mock.calls).toEqual([[SERVER_URL, 'next call']]);
+  });
+
+  it('leaves the microphone off when the room opens after that', async () => {
+    const room = holdTheRoom();
+    stubTokenRoute(token('press'));
+    await openPage(PopupAgentClient);
+
+    await open();
+    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
+    await close();
+    await act(async () => room.enter());
+
+    expect(microphone()).not.toHaveBeenCalled();
+  });
+
+  it('shows no error on the next call when the request fails after that', async () => {
+    const late = held(offline);
+    stubTokenRoute(late.answer, token('next call'));
+    await openPage(PopupAgentClient);
+
+    await open();
+    await close();
+    await open();
+    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
+    await act(async () => late.release());
+
+    expect(screen.queryByText(CONNECT_ERROR)).toBeNull();
+  });
+
+  it('shows a request that fails while it is open', async () => {
+    stubTokenRoute(offline);
+    await openPage(PopupAgentClient);
+
+    await open();
+
+    expect(await screen.findByText(CONNECT_ERROR, {}, HANG_GUARD)).toBeTruthy();
+  });
+});
+
 describe('the bar between the press and the call', () => {
-  const CONNECT_ERROR = 'There was an error connecting to the agent';
   const startButton = () => button('Chat with Agent');
   const endButton = () => button(/^End Call/);
   const closeError = (title: string) =>
     within(screen.getByText(title).parentElement!.parentElement!).getByRole('button');
 
-  it('turns the microphone on when the visitor is in the room, and not before', async () => {
-    const late = held(token('press'));
-    let enterRoom = () => {};
-    connect.mockReturnValue(
-      new Promise<void>((resolve) => {
-        enterRoom = resolve;
-      })
-    );
-    stubTokenRoute(token('page-open'), late.answer);
-    await openPage(BarAgentClient);
-
-    await press(startButton());
-    expect(microphone()).not.toHaveBeenCalled();
-    await act(async () => late.release());
-    await waitFor(() => expect(connect).toHaveBeenCalled(), HANG_GUARD);
-    expect(microphone()).not.toHaveBeenCalled();
-    await act(async () => enterRoom());
-
-    await waitFor(() => expect(microphone()).toHaveBeenCalled(), HANG_GUARD);
-    expect(microphone().mock.calls[0][0]).toBe(true);
-  });
-
   it('shows a failed request, and the next press asks again', async () => {
-    stubTokenRoute(token('page-open'), offline, token('second press'));
+    stubTokenRoute(offline, token('second press'));
     await openPage(BarAgentClient);
 
     await press(startButton());
@@ -192,7 +250,7 @@ describe('the bar between the press and the call', () => {
 
   it('shows the call at once, and End stops a call whose token is on its way', async () => {
     const late = held(token('late'));
-    stubTokenRoute(token('page-open'), late.answer, token('next call'));
+    stubTokenRoute(late.answer, token('next call'));
     await openPage(BarAgentClient);
 
     await press(startButton());
@@ -210,7 +268,7 @@ describe('the bar between the press and the call', () => {
 
   it('keeps the next call when the request of an ended call fails', async () => {
     const late = held(offline);
-    stubTokenRoute(token('page-open'), late.answer, token('next call'));
+    stubTokenRoute(late.answer, token('next call'));
     await openPage(BarAgentClient);
 
     await press(startButton());
@@ -225,7 +283,7 @@ describe('the bar between the press and the call', () => {
 
   it('gives up after 20 seconds with no answer, and the next press asks again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    stubTokenRoute(token('page-open'), neverAnswers, token('second press'));
+    stubTokenRoute(neverAnswers, token('second press'));
     await openPage(BarAgentClient);
 
     await press(startButton());

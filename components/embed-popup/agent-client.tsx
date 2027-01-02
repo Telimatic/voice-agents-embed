@@ -47,8 +47,6 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
   useEffect(() => {
     const onDisconnected = () => {
       setPopupOpen(false);
-      // Background refresh: the next Call fetches again and shows any refusal.
-      refreshConnectionDetails().catch(() => {});
     };
     const onMediaDevicesError = (error: Error) => {
       setError({
@@ -62,7 +60,7 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
       room.off(RoomEvent.Disconnected, onDisconnected);
       room.off(RoomEvent.MediaDevicesError, onMediaDevicesError);
     };
-  }, [room, refreshConnectionDetails]);
+  }, [room]);
 
   useEffect(() => {
     if (!popupOpen) {
@@ -72,27 +70,39 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
       return;
     }
 
+    // One step after the other, the microphone last. When the popup closes, the next step does not
+    // start. handlePanelAnimationComplete leaves the room if there is one by then.
+    let closed = false;
     const connect = async () => {
-      Promise.all([
-        room.localParticipant.setMicrophoneEnabled(true, undefined, {
-          preConnectBuffer: appConfig.isPreConnectBufferEnabled,
-        }),
+      try {
         // Always fetch fresh connection details to ensure a new room is created
-        refreshConnectionDetails().then((connectionDetails) =>
-          room.connect(connectionDetails.serverUrl, connectionDetails.participantToken)
-        ),
-      ]).catch((error) => {
-        if (error instanceof Error) {
+        const connectionDetails = await refreshConnectionDetails();
+        if (closed) {
+          return;
+        }
+        await room.connect(connectionDetails.serverUrl, connectionDetails.participantToken);
+        if (closed) {
+          return;
+        }
+        await room.localParticipant.setMicrophoneEnabled(true, undefined, {
+          preConnectBuffer: appConfig.isPreConnectBufferEnabled,
+        });
+      } catch (error) {
+        if (!closed && error instanceof Error) {
           console.error('Error connecting to agent:', error);
           setError({
             title: 'There was an error connecting to the agent',
             description: `${error.name}: ${error.message}`,
           });
         }
-      });
+      }
     };
 
     connect();
+
+    return () => {
+      closed = true;
+    };
   }, [room, popupOpen, refreshConnectionDetails, appConfig.isPreConnectBufferEnabled]);
 
   return (

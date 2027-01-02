@@ -1,10 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { decodeJwt } from 'jose';
+import { useCallback } from 'react';
 import { ConnectionDetails } from '@/app/api/connection-details/route';
 import { canCaptureDisplay } from '@/lib/screenshare-capability';
 import { AppConfig } from '@/lib/types';
-
-const ONE_MINUTE_IN_MILLISECONDS = 60 * 1000;
 
 export interface UseConnectionDetailsOptions {
   /**
@@ -17,6 +14,10 @@ export interface UseConnectionDetailsOptions {
   framedCaptureGranted?: boolean;
 }
 
+/**
+ * The way to ask for the connection details of a call. It asks for nothing when the page opens and
+ * keeps nothing: a token is valid for 15 minutes only, so each call asks for its own when it starts.
+ */
 export default function useConnectionDetails(
   appConfig: AppConfig,
   options: UseConnectionDetailsOptions = {}
@@ -30,10 +31,7 @@ export default function useConnectionDetails(
   //   - An Access Token to permit the participant to join the room
   //   - The URL of the server to connect to
 
-  const [connectionDetails, setConnectionDetails] = useState<ConnectionDetails | null>(null);
-
-  const fetchConnectionDetails = useCallback(async () => {
-    setConnectionDetails(null);
+  const refreshConnectionDetails = useCallback(async () => {
     // Use connectionDetailsEndpoint from appConfig if available (for embedded usage)
     // Otherwise fall back to env var or relative path
     const endpoint =
@@ -82,7 +80,6 @@ export default function useConnectionDetails(
       throw new Error(`Connection refused${reason ? ` (${reason})` : ''}`);
     }
 
-    setConnectionDetails(data);
     return data;
   }, [
     appConfig.agentId,
@@ -94,39 +91,5 @@ export default function useConnectionDetails(
     framedCaptureGranted,
   ]);
 
-  useEffect(() => {
-    // A background fetch: a refusal (e.g. an expired TLZ-742 session token) is already logged
-    // above, and whoever starts the call fetches again and shows the error.
-    fetchConnectionDetails().catch(() => {});
-  }, [fetchConnectionDetails]);
-
-  const isConnectionDetailsExpired = useCallback(() => {
-    const token = connectionDetails?.participantToken;
-    if (!token) {
-      return true;
-    }
-
-    const jwtPayload = decodeJwt(token);
-    if (!jwtPayload.exp) {
-      return true;
-    }
-    const expiresAt = new Date(jwtPayload.exp - ONE_MINUTE_IN_MILLISECONDS);
-
-    const now = new Date();
-    return expiresAt >= now;
-  }, [connectionDetails?.participantToken]);
-
-  const existingOrRefreshConnectionDetails = useCallback(async () => {
-    if (isConnectionDetailsExpired() || !connectionDetails) {
-      return fetchConnectionDetails();
-    } else {
-      return connectionDetails;
-    }
-  }, [connectionDetails, fetchConnectionDetails, isConnectionDetailsExpired]);
-
-  return {
-    connectionDetails,
-    refreshConnectionDetails: fetchConnectionDetails,
-    existingOrRefreshConnectionDetails,
-  };
+  return { refreshConnectionDetails };
 }
